@@ -58,7 +58,7 @@
         + D.drivers.map(function (d) {
           var b = driverBus(d.id);
           return '<tr><td><b>' + esc(d.name) + '</b></td><td>' + esc(d.phone) + '</td><td>' + (b ? esc(b.id) : '—') + '</td><td>' + badge(!d.active ? 'Désactivé' : b ? 'Actif' : 'Disponible') + '</td>'
-            + '<td><button class="btn ghost sm" data-act="copyLink" data-id="' + esc(d.id) + '">Copier le lien</button></td>'
+            + '<td><button class="btn ghost sm" data-act="newLink" data-id="' + esc(d.id) + '">Nouveau lien</button> <button class="btn ghost sm" data-act="revokeLink" data-id="' + esc(d.id) + '">Révoquer</button> <small>' + esc(d.gps) + '</small></td>'
             + '<td><button class="btn ghost sm" data-act="modal" data-m="driver" data-id="' + esc(d.id) + '">Modifier</button> <button class="btn ghost sm" data-act="toggleAcc" data-kind="driver" data-ref="' + esc(d.id) + '">' + (d.active ? 'Désactiver' : 'Activer') + '</button></td></tr>';
         }).join('') + '</tbody></table></div>'
         + '<div class="info"><b>Suivi GPS sans compte</b>Le chauffeur n\u2019a pas de connexion : copiez son lien et envoyez-le-lui (WhatsApp, SMS). Il l\u2019ouvre sur son téléphone pour démarrer le trajet et partager sa position. « Modifier » permet de régénérer le lien s\u2019il est perdu.</div>';
@@ -154,7 +154,7 @@
     if (t === 'driver') {
       var dv = m.id ? by(D.drivers, m.id) : { name: '', phone: '' };
       return wrap(m.id ? 'Modifier ' + dv.name : 'Ajouter un chauffeur', '<label class="field"><span>Nom</span><input class="in" id="m-name" required value="' + esc(dv.name) + '"></label><label class="field"><span>Téléphone</span><input class="in" id="m-phone" required value="' + esc(dv.phone) + '" placeholder="+212 6.. .. .. .."></label>'
-        + (m.id ? '<p><button type="button" class="btn ghost sm" data-act="newLink" data-id="' + esc(m.id) + '">Générer un nouveau lien GPS</button></p><p class="hint">L\u2019ancien lien cessera de fonctionner.</p>' : '<p class="hint">Un lien GPS privé est créé : vous pourrez le copier depuis la liste.</p>'));
+        + (m.id ? '<p><button type="button" class="btn ghost sm" data-act="newLink" data-id="' + esc(m.id) + '">Générer un nouveau lien GPS</button></p><p class="hint">L\u2019ancien lien cessera de fonctionner.</p>' : '<p class="hint">Un lien GPS privé est créé : copiez-le tout de suite, il n\u2019est affiché qu\u2019une fois.</p>'));
     }
     if (t === 'assign') {
       var nb = D.buses.filter(function (b) { return !b.driver && b.status !== 'Maintenance' && b.status !== 'Inactif'; }), nd3 = needDriver(), fd = D.drivers.filter(function (d) { return d.active && !driverBus(d.id); });
@@ -173,7 +173,7 @@
     }
     if (t === 'import') return wrap('Importer des étudiants', '<p class="hint">Une ligne par étudiant : N° étudiant ; Nom ; Ligne ; Arrêt. Un mot de passe provisoire est généré pour chaque compte.</p><textarea class="in" id="m-csv" required style="min-height:130px" placeholder="MU-2025-0101 ; Nora Alami ; L01 ; Maarif">MU-2025-0101 ; Nora Alami ; L01 ; Maarif\nMU-2025-0102 ; Karim Berrada ; L03 ; Dar Bouazza</textarea>');
     if (t === 'admin') return wrap('Créer un compte administrateur', '<label class="field"><span>Nom</span><input class="in" id="m-name" required></label><label class="field"><span>E-mail (identifiant)</span><input class="in" id="m-mail" type="email" required></label><label class="field"><span>Rôle</span><select class="in" id="m-role"><option>Administrateur</option><option>Super-administrateur</option></select></label>');
-    if (t === 'link') return wrap('Lien GPS de ' + m.name, '<p class="hint">Envoyez ce lien au chauffeur. Toute personne qui le possède peut envoyer la position de ce bus : ne le publiez pas.</p><p><span class="code" style="word-break:break-all">' + esc(m.url) + '</span></p>', 'Fermer');
+    if (t === 'link') return wrap('Lien GPS de ' + m.name, '<p class="hint">Copiez ce lien maintenant (affiché une seule fois, à activer sous 72 h) et envoyez-le au chauffeur. Toute personne qui le possède peut envoyer la position de ce bus : ne le publiez pas.</p><p><span class="code" style="word-break:break-all">' + esc(m.url) + '</span></p>', 'Fermer');
     if (t === 'pwd') return wrap('Mots de passe provisoires', '<p class="hint">Notez-les maintenant : ils ne seront plus affichés. Chaque personne devra en choisir un nouveau à sa première connexion.</p>' + m.items.map(function (i) { return '<p><b>' + esc(i.name) + '</b> (' + esc(i.ref) + ')<br><span class="code">' + esc(i.pwd) + '</span></p>'; }).join('') + (m.note ? '<p class="err">' + esc(m.note) + '</p>' : ''), 'Fermer');
     return '';
   }
@@ -230,16 +230,14 @@
     if (a === 'endTrip') return M.api('POST', '/admin/trips/' + encodeURIComponent(el.dataset.id) + '/end').then(function () { return after('Trajet terminé : le suivi est désactivé.'); }).catch(fail);
     if (a === 'toggleSetting') { var o = {}; o[el.dataset.k] = !D.settings[el.dataset.k]; return M.api('PUT', '/admin/settings', o).then(function () { return after('Paramètre enregistré.'); }).catch(fail); }
     if (a === 'toggleAcc') return M.api('POST', '/admin/accounts/toggle', { kind: el.dataset.kind, ref: el.dataset.ref }).then(function () { return after('Accès mis à jour.'); }).catch(fail);
-    if (a === 'copyLink') {
-      var dv = by(D.drivers, el.dataset.id), url = linkOf(dv);
-      var ok = function () { M.toast('Lien GPS copié. Envoyez-le à ' + dv.name + '.'); };
-      if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(url).then(ok, function () { U.modal = { type: 'link', name: dv.name, url: url }; render(); });
-      U.modal = { type: 'link', name: dv.name, url: url }; return render();
+    if (a === 'revokeLink') {
+      if (!confirm('Révoquer le lien GPS ?')) return;
+      return M.api('DELETE', '/admin/drivers/' + encodeURIComponent(el.dataset.id) + '/token').then(function () { return after('Lien révoqué.'); }).catch(fail);
     }
     if (a === 'newLink') {
       if (!confirm('Générer un nouveau lien ? L\u2019ancien cessera de fonctionner.')) return;
       return M.api('POST', '/admin/drivers/' + encodeURIComponent(el.dataset.id) + '/token').then(function (r) {
-        var dv2 = by(D.drivers, el.dataset.id); dv2.token = r.token; U.modal = { type: 'link', name: dv2.name, url: linkOf(dv2) }; return refresh(true);
+        var dv2 = by(D.drivers, el.dataset.id); var url = linkOf(r); U.modal = { type: 'link', name: dv2.name, url: url }; if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(url).then(function () { M.toast('Lien copié.'); }, function () {}); return refresh(true);
       }).catch(fail);
     }
     if (a === 'resetPwd') {

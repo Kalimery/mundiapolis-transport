@@ -93,7 +93,7 @@ public class DataSeeder implements CommandLineRunner {
         x.id = id;
         x.name = name;
         x.phone = phone;
-        x.trackToken = d.newToken();
+        
         d.drivers.save(x);
     }
 

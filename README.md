@@ -39,7 +39,7 @@ D'autres captures sont dans [`docs/screenshots`](docs/screenshots). Les captures
 - **Notifications reçues** (nouvelles réclamations, signal GPS perdu, trajet sans chauffeur) et **annonces** envoyées aux étudiants.
 - **Paramètres** : 4 règles (horaires de cours, heure limite midi, contrôle d'embarquement, alerte 10 min avant l'arrivée).
 
-**Chauffeur** : pas de compte. L'administrateur lui envoie un **lien GPS privé** ; il l'ouvre sur son téléphone pour démarrer le trajet et partager sa position.
+**Chauffeur** : pas de compte. L'administrateur lui envoie un **lien GPS privé** ; il l'ouvre sur son téléphone et autorise la localisation ; l’admin pilote les trajets.
 
 ## Architecture
 
@@ -69,62 +69,14 @@ flowchart LR
 
 ## Comment fonctionne le GPS
 
-Le GPS vient du **téléphone du chauffeur** : le navigateur de son téléphone lit sa position et l'envoie au serveur, qui la redistribue aux étudiants de la ligne. Aucune puce ni application native n'est nécessaire.
+1. L’admin crée le chauffeur (aucun compte) et envoie le lien, affiché une seule fois. Seule son empreinte SHA-256 est stockée ; il doit être activé sous 72 h.
+2. Le chauffeur l’ouvre et autorise la localisation : le premier appareil est lié au lien.
+3. L’admin démarre et termine les trajets. La page vérifie l’état toutes les 10 s et n’envoie la position que pendant un trajet.
+4. « Nouveau lien » ou « Révoquer » coupe l’ancien accès.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Adm as Administrateur
-    participant Ch as Téléphone du chauffeur (/track)
-    participant Srv as Serveur Spring Boot
-    participant Et as Application étudiant
+**Après mise à jour, régénérez tous les anciens liens.** Sauvegardez la base avant ; Hibernate ajoute les colonnes `track_device` et `track_expires_at`.
 
-    Adm->>Srv: Crée le chauffeur (nom, téléphone)
-    Srv-->>Adm: Lien privé /track/?k=jeton (192 bits)
-    Adm->>Ch: Envoie le lien (WhatsApp / SMS)
-    Ch->>Srv: GET /api/track/{jeton}/me
-    Srv-->>Ch: Bus, ligne et trajet prévu
-    Ch->>Srv: POST /trip/start
-    Srv->>Srv: Trajet EN_COURS + notification « Trajet commencé »
-    loop toutes les 10 s
-        Ch->>Ch: navigator.geolocation.watchPosition (GPS du téléphone)
-        Ch->>Srv: POST /position {lat, lng}
-        Srv->>Srv: Enregistre la position (horodatage du serveur)
-        Srv->>Srv: Bus à ≤ 10 min d'un arrêt ? alerte « Bus en approche »
-    end
-    loop toutes les 3 s
-        Et->>Srv: GET /api/student/snapshot
-        Srv-->>Et: Dernière position, ETA, perdu ?, arrivé ?
-        Et->>Et: Dessine le bus sur la carte
-    end
-    Ch->>Srv: POST /trip/end (le suivi est désactivé)
-```
-
-**1. Lien privé, pas de compte.** À la création d'un chauffeur, le serveur génère un jeton aléatoire de 192 bits (`SecureRandom`). L'URL `/track/?k=<jeton>` est l'unique « identifiant » du chauffeur : elle peut être régénérée (l'ancienne devient invalide) ou désactivée par l'administrateur.
-
-**2. Lecture de la position.** La page chauffeur appelle `navigator.geolocation.watchPosition` (haute précision). Le système du téléphone fournit latitude/longitude (GPS, Wi-Fi, antennes). Le navigateur exige que l'utilisateur **autorise la localisation**.
-
-**3. Envoi toutes les 10 secondes.** Tant que le trajet est « En cours », la page envoie `POST /api/track/{jeton}/position` avec `{lat, lng}`. Le serveur valide les bornes (−90..90, −180..180), refuse l'envoi si aucun trajet n'est en cours et enregistre la position avec **sa propre horloge** (`gps_positions`). Si le téléphone ne reçoit plus de nouveau point GPS depuis 20 s, la page **n'envoie pas** l'ancienne position (sinon le serveur croirait que le bus bouge encore).
-
-**4. Ce que voit l'étudiant.** L'application étudiant interroge `GET /api/student/snapshot` toutes les 3 s (polling). Le serveur renvoie la **dernière position du trajet en cours de sa ligne** et calcule :
-- **Heure d'arrivée estimée** = distance à vol d'oiseau (formule de **haversine**) entre le bus et *l'arrêt de l'étudiant* ÷ une vitesse moyenne de 25 km/h ;
-- **« Arrivé »** si le bus est à moins de 80 m de l'arrêt ;
-- **« Signal GPS perdu »** si la dernière position date de plus de **30 s** : la dernière position connue reste affichée, en gris.
-
-**5. Alerte automatique.** À chaque position reçue, le serveur vérifie pour chaque étudiant de la ligne si le bus est à ≤ 10 minutes de son arrêt ; si oui (et si le paramètre « Alerte 10 min » est actif), il crée **une seule** notification « Bus en approche » par étudiant et par trajet.
-
-**6. Carte.** Les arrêts et la position du bus (lat/lng) sont projetés sur un schéma SVG : aucun service de cartographie externe, donc aucune clé d'API.
-
-**Mode simulation.** Sur la page chauffeur, la case « Mode simulation » fait avancer un faux bus le long des arrêts de la ligne toutes les 2 s : utile pour une démonstration sur ordinateur, sans GPS.
-
-### Limites du GPS (à connaître)
-
-- **HTTPS obligatoire sur téléphone.** Les navigateurs n'autorisent la géolocalisation que sur `https://` (ou `localhost`). Pour tester avec un vrai téléphone, il faut un déploiement HTTPS (hébergeur, ou un tunnel type Cloudflare Tunnel / ngrok) ; `http://192.168.x.x` est refusé.
-- **Application ouverte et écran allumé.** Une page web ne peut pas lire le GPS en arrière-plan de façon fiable. La page demande un « Wake Lock » pour garder l'écran allumé ; une application native (ou un service de fond) serait la suite logique en production.
-- **ETA approximative.** Distance à vol d'oiseau et vitesse fixe de 25 km/h : pas de calcul d'itinéraire routier ni de trafic.
-- **Polling.** Mise à jour toutes les 3 s (WebSocket / SSE possibles plus tard).
-- **Lien = secret.** Quiconque possède le lien peut envoyer la position de ce bus ; le régénérer en cas de fuite.
-- Les positions de plus de 7 jours sont purgées chaque nuit ; les positions d'un trajet sont effacées quand il redémarre.
+**Limites :** HTTPS obligatoire (hors localhost). La page doit rester ouverte, écran allumé : un navigateur ne garantit pas le GPS en arrière-plan. Un suivi fiable demande une application Android (service au premier plan), non incluse.
 
 ## Lancer le projet
 

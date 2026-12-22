@@ -41,12 +41,7 @@ public class AdminController {
         m.put("buses", buses);
         List<Object> drivers = new ArrayList<>();
         d.drivers.findAll().stream().sorted(Comparator.comparingInt(x -> Integer.parseInt(x.id.substring(1))))
-                .forEach(x -> {
-                    if (x.trackToken == null || x.trackToken.isBlank()) { x.trackToken = d.newToken(); d.drivers.save(x); }
-                    Map<String, Object> v = d.driverView(x);
-                    v.put("token", x.trackToken);
-                    drivers.add(v);
-                });
+                .forEach(x -> drivers.add(d.driverView(x)));
         m.put("drivers", drivers);
         List<Object> students = new ArrayList<>();
         d.students.findAll().stream().sorted(Comparator.comparing(s -> s.studentNumber))
@@ -152,10 +147,9 @@ public class AdminController {
         dr.name = name;
         dr.phone = phone;
         dr.active = true;
-        dr.trackToken = d.newToken();
-        d.drivers.save(dr);
+        String token = d.issueLink(dr);
         Map<String, Object> v = d.driverView(dr);
-        v.put("token", dr.trackToken);
+        v.put("token", token);
         return v;
     }
 
@@ -179,9 +173,16 @@ public class AdminController {
     public Map<String, Object> newLink(HttpServletRequest req, @PathVariable String id) {
         Guard.staff(req);
         Driver dr = d.drivers.findById(id).orElseThrow(() -> error(HttpStatus.NOT_FOUND, "Chauffeur introuvable"));
-        dr.trackToken = d.newToken();
+        return map("token", d.issueLink(dr));
+    }
+
+    @DeleteMapping("/drivers/{id}/token")
+    public void revokeLink(HttpServletRequest req, @PathVariable String id) {
+        Guard.staff(req);
+        Driver dr = d.drivers.findById(id).orElseThrow(() -> error(HttpStatus.NOT_FOUND, "Chauffeur introuvable"));
+        dr.trackToken = null;
+        dr.trackDevice = null;
         d.drivers.save(dr);
-        return map("token", dr.trackToken);
     }
 
     /** body: bus, driver */

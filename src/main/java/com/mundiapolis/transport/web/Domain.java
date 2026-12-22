@@ -73,6 +73,25 @@ public class Domain {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(b);
     }
 
+    public static String sha256(String s) {
+        try {
+            return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(s.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Stores only the hash; the returned secret is shown once. The previous link and device stop working. */
+    public String issueLink(Driver dr) {
+        String token = newToken();
+        dr.trackToken = sha256(token);
+        dr.trackDevice = null;
+        dr.trackExpiresAt = Instant.now().plus(Duration.ofHours(72));
+        drivers.save(dr);
+        return token;
+    }
+
     /** Keeps the daily trips (morning + afternoon) of a bus in line with the line it serves. */
     public void syncTrips(Bus b) {
         List<Trip> all = trips.findAll();
@@ -224,6 +243,7 @@ public class Domain {
         m.put("name", d.name);
         m.put("phone", d.phone);
         m.put("active", d.active);
+        m.put("gps", d.trackToken == null ? "Aucun lien" : d.trackDevice != null ? "Autorisé" : "En attente");
         return m;
     }
 
@@ -311,6 +331,9 @@ public class Domain {
         Bus b = buses.findById(t.busCode).orElseThrow(() -> error(HttpStatus.CONFLICT, "Bus introuvable"));
         if (b.driverId == null || b.driverId.isBlank())
             throw error(HttpStatus.CONFLICT, "Affectez d'abord un chauffeur au bus " + b.code);
+        for (Trip other : trips.findAll())
+            if (other.busCode.equals(t.busCode) && "EN_COURS".equals(other.status))
+                throw error(HttpStatus.CONFLICT, "Ce bus a déjà un trajet en cours");
         // trip ids are reused every day: forget yesterday's positions so they are never shown as the live bus
         positions.deleteAll(positions.findByTripId(t.id));
         t.status = "EN_COURS";
